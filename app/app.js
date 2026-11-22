@@ -302,7 +302,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }, 10000);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=21").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=22").catch(() => {});
   }
 });
 
@@ -2122,6 +2122,14 @@ async function handleSmartImportFiles(files) {
   }
 }
 
+function shortAccountLabel(name) {
+  const n = String(name || "").trim();
+  if (/^Dinheiro\s+/i.test(n)) return n.replace(/^Dinheiro\s+/i, "");
+  if (/^Comida\s+/i.test(n)) return n.replace(/^Comida\s+/i, "");
+  if (/^Bolsa\b/i.test(n)) return "Bolsa";
+  return n.length > 12 ? n.slice(0, 12) : n;
+}
+
 function renderSmartImportModal() {
   if (!smartImportSession) return;
   const { reconciliation: rec, defaultAccount, applyCativo } = smartImportSession;
@@ -2140,6 +2148,7 @@ function renderSmartImportModal() {
       const oldDef = smartImportSession.defaultAccount;
       smartImportSession.defaultAccount = acc.name;
       rec.items.forEach((it) => {
+        if (it.customAccount) return;
         if (it.account === oldDef || it.status === "new") {
           if (it.category !== "Faculdade" && !/Transferência\s+Mãe/i.test(it.description)) {
             it.account = acc.name;
@@ -2158,6 +2167,20 @@ function renderSmartImportModal() {
   ];
   if (typeof rec.availableBalance === "number") {
     lines.push(`<div class="import-bal-row"><span>Saldo Disponível Banco</span><strong>${formatEuro(rec.availableBalance)}</strong></div>`);
+  }
+  const byAcc = new Map();
+  rec.items.forEach((it) => {
+    if (!it.selected) return;
+    const accKey = resolveAccountName(it.account || defaultAccount);
+    const signed = it.type === "Receita" ? Number(it.amount || 0) : -Number(it.amount || 0);
+    byAcc.set(accKey, Math.round(((byAcc.get(accKey) || 0) + signed) * 100) / 100);
+  });
+  if (byAcc.size > 0) {
+    const breakdownParts = Array.from(byAcc.entries()).map(([accName, net]) => {
+      const sign = net > 0 ? "+" : "";
+      return `${shortAccountLabel(accName)}: ${sign}${formatEuro(net)}`;
+    });
+    lines.push(`<div class="import-bal-row import-bal-breakdown"><span>Por conta</span><span>${breakdownParts.join(" · ")}</span></div>`);
   }
   if (summary.canApplyCativo) {
     const catLabel = summary.newCativoAmount > 0 ? `-${formatEuro(summary.newCativoAmount)}` : "0,00 € (limpar)";
@@ -2179,6 +2202,7 @@ function renderSmartImportModal() {
   }
 
   const listEl = document.getElementById("importItemsList");
+  const prevScroll = listEl.scrollTop;
   listEl.innerHTML = "";
   const newCount = rec.items.filter((i) => i.status === "new").length;
   document.getElementById("importCountLabel").textContent =
@@ -2188,13 +2212,18 @@ function renderSmartImportModal() {
   if (rec.items.length === 0) {
     listEl.innerHTML = `<p style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 14px 0;">Tudo já está sincronizado até à última linha deste extrato.</p>`;
   } else {
-    const accOpts = state.accounts.map((a) => `<option value="${a.name}">${a.name}</option>`).join("");
     rec.items.forEach((it) => {
       const rowEl = document.createElement("div");
       rowEl.className = `import-row ${it.status === "new" ? "" : "is-existing"}`;
       const sign = it.type === "Receita" ? "+" : "-";
       const datePt = (it.date || "").split("-").reverse().join("/");
       const statusText = it.status === "new" ? "Novo" : it.status === "before_checkpoint" ? "Anterior" : "Já apontado";
+      const curAcc = resolveAccountName(it.account);
+      const catsForType = state.categories.filter((c) => c.type === it.type);
+      const catPool = catsForType.length ? catsForType : state.categories;
+      const catOptsArr = catPool.map((c) => c.name);
+      if (it.category && !catOptsArr.includes(it.category)) catOptsArr.push(it.category);
+      const catOptsHtml = catOptsArr.map((c) => `<option value="${c}">${c}</option>`).join("");
 
       rowEl.innerHTML = `
         <input type="checkbox" class="imp-chk" ${it.selected ? "checked" : ""} />
@@ -2202,9 +2231,9 @@ function renderSmartImportModal() {
           <input type="text" class="import-row-desc" value="${stripEmojis(it.description).replace(/"/g, "&quot;")}" />
           <div class="import-row-meta">
             <span>${datePt}</span>
-            <select class="import-mini-select imp-acc">${accOpts}</select>
-            <span>${it.category}</span>
+            <select class="import-mini-select imp-cat">${catOptsHtml}</select>
           </div>
+          <div class="import-row-acc-pills"></div>
         </div>
         <div class="import-row-right">
           <div class="tx-amount ${it.type}">${sign}${formatEuro(it.amount)}</div>
@@ -2212,11 +2241,27 @@ function renderSmartImportModal() {
         </div>
       `;
 
-      const accSel = rowEl.querySelector(".imp-acc");
-      accSel.value = resolveAccountName(it.account);
-      accSel.addEventListener("change", (e) => {
-        it.account = e.target.value;
+      const catSel = rowEl.querySelector(".imp-cat");
+      catSel.value = it.category || catOptsArr[0] || "Outros";
+      catSel.addEventListener("change", (e) => {
+        it.category = e.target.value;
       });
+
+      const accPillsBox = rowEl.querySelector(".import-row-acc-pills");
+      state.accounts.forEach((acc) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `import-acc-chip ${acc.name === curAcc ? "selected" : ""}`;
+        chip.textContent = shortAccountLabel(acc.name);
+        chip.title = acc.name;
+        chip.addEventListener("click", () => {
+          it.account = acc.name;
+          it.customAccount = true;
+          renderSmartImportModal();
+        });
+        accPillsBox.appendChild(chip);
+      });
+
       rowEl.querySelector(".imp-chk").addEventListener("change", (e) => {
         it.selected = !!e.target.checked;
         renderSmartImportModal();
@@ -2228,6 +2273,7 @@ function renderSmartImportModal() {
       listEl.appendChild(rowEl);
     });
   }
+  listEl.scrollTop = prevScroll;
 
   const confirmBtn = document.getElementById("confirmSmartImportBtn");
   const cativoChanged =

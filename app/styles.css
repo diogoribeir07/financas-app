@@ -1536,6 +1536,43 @@ body {
   border-color: var(--border-strong);
 }
 
+.import-bal-breakdown {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.import-row-acc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.import-acc-chip {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.import-acc-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.import-acc-chip.selected {
+  background: var(--accent-primary);
+  color: var(--accent-text);
+  border-color: var(--accent-primary);
+  font-weight: 600;
+}
+
 @media (max-width: 480px) {
   .calc-op-btn {
     padding: 7px 4px;
