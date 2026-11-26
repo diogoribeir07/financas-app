@@ -1573,6 +1573,62 @@ body {
   font-weight: 600;
 }
 
+.import-source-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-source-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.import-source-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.import-source-btn.primary {
+  border-color: var(--border-strong);
+}
+
+.import-source-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.import-source-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.import-paste-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.import-paste-area {
+  resize: vertical;
+  min-height: 84px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 @media (max-width: 480px) {
   .calc-op-btn {
     padding: 7px 4px;

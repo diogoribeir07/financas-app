@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-title" content="Finanças" />
   <meta name="theme-color" content="#121214" />
   <title>Finanças Pessoais</title>
-  <link rel="manifest" href="./manifest.json?v=22" />
-  <link rel="stylesheet" href="./styles.css?v=22" />
+  <link rel="manifest" href="./manifest.json?v=23" />
+  <link rel="stylesheet" href="./styles.css?v=23" />
 </head>
 <body>
   <div id="toast" class="toast">Registo guardado</div>
@@ -646,6 +646,34 @@
     </div>
   </div>
 
+  <!-- MODAL 6A: ESCOLHER ORIGEM DA IMPORTAÇÃO -->
+  <div id="importSourceModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title">Importar Movimentos</div>
+        <button type="button" class="mini-action-btn" id="closeImportSourceModal">Fechar</button>
+      </div>
+      <div class="import-source-grid">
+        <button type="button" id="importFromGeminiPasteBtn" class="import-source-btn primary">
+          <span class="import-source-title">Colar da App Gemini</span>
+          <span class="import-source-sub">Lê link ou resposta copiada do teu Gem (Pro)</span>
+        </button>
+        <button type="button" id="importFromPdfBtn" class="import-source-btn">
+          <span class="import-source-title">Extrato PDF CGD</span>
+          <span class="import-source-sub">Leitura nativa direta, sem precisar de API</span>
+        </button>
+        <button type="button" id="importFromImageBtn" class="import-source-btn">
+          <span class="import-source-title">Print / Foto (API)</span>
+          <span class="import-source-sub">Lê imagens diretamente usando a chave API</span>
+        </button>
+      </div>
+      <div id="importPasteBox" class="import-paste-box hidden">
+        <textarea id="importPasteInput" class="input-field import-paste-area" rows="4" placeholder="Cola aqui o texto ou link copiado da app Gemini..."></textarea>
+        <button type="button" id="importParsePasteBtn" class="submit-btn" style="margin-top: 8px;">Analisar Texto</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL 6: IMPORTAÇÃO AUTOMÁTICA (PRINT / PDF CGD) -->
   <div id="importModal" class="modal-overlay hidden">
     <div class="modal-card modal-wide">
@@ -698,10 +726,10 @@
     </button>
   </nav>
 
-  <script src="./xlsx.mini.min.js?v=22"></script>
-  <script src="./xlsx-export.js?v=22"></script>
-  <script src="./github-cloud.js?v=22"></script>
-  <script src="./smart-import.js?v=22"></script>
-  <script src="./app.js?v=22"></script>
+  <script src="./xlsx.mini.min.js?v=23"></script>
+  <script src="./xlsx-export.js?v=23"></script>
+  <script src="./github-cloud.js?v=23"></script>
+  <script src="./smart-import.js?v=23"></script>
+  <script src="./app.js?v=23"></script>
 </body>
 </html>

@@ -281,6 +281,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
 
   await syncWithBackendAndCloud();
+  applyUrlImportIfPresent();
 
   window.addEventListener("online", () => syncWithBackendAndCloud());
   window.addEventListener("offline", () => updateSyncIndicator(state.serverOnline, isGitHubConfigured()));
@@ -302,7 +303,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }, 10000);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js?v=22").catch(() => {});
+    navigator.serviceWorker.register("./sw.js?v=23").catch(() => {});
   }
 });
 
@@ -2032,18 +2033,117 @@ function bindEvents() {
 // =========================================================================
 let smartImportSession = null;
 
+function openSmartImportFromParsed(parsed) {
+  const defaultAcc =
+    state.selectedAccount && state.selectedAccount !== "SPLIT_MAE_PAI"
+      ? resolveAccountName(state.selectedAccount)
+      : resolveAccountName("Dinheiro Mãe");
+  const rec = FinImport.reconcileImport(parsed, state.transactions, {
+    defaultAccount: defaultAcc,
+    accounts: state.accounts,
+    categories: state.categories,
+    checkpoint: state.importCheckpoint || FinImport.DEFAULT_CHECKPOINT
+  });
+
+  smartImportSession = {
+    defaultAccount: defaultAcc,
+    applyCativo: true,
+    reconciliation: rec
+  };
+  renderSmartImportModal();
+  document.getElementById("importModal").classList.remove("hidden");
+}
+
+function applyUrlImportIfPresent() {
+  if (typeof FinImport === "undefined" || !FinImport.parseExternalImportUrl) return;
+  try {
+    const parsed = FinImport.parseExternalImportUrl(window.location.search);
+    if (!parsed) return;
+    window.history.replaceState({}, document.title, window.location.pathname);
+    openSmartImportFromParsed(parsed);
+  } catch (err) {
+    showToast(err.message || "Link de importação inválido");
+  }
+}
+
 function bindSmartImportEvents() {
   const triggerBtn = document.getElementById("smartImportTriggerBtn");
   const fileInp = document.getElementById("smartImportFileInput");
+  const srcModal = document.getElementById("importSourceModal");
+  const closeSrcBtn = document.getElementById("closeImportSourceModal");
+  const pasteBtn = document.getElementById("importFromGeminiPasteBtn");
+  const pdfBtn = document.getElementById("importFromPdfBtn");
+  const imgBtn = document.getElementById("importFromImageBtn");
+  const pasteBox = document.getElementById("importPasteBox");
+  const pasteInp = document.getElementById("importPasteInput");
+  const parsePasteBtn = document.getElementById("importParsePasteBtn");
   const closeBtn = document.getElementById("closeImportModal");
   const toggleBtn = document.getElementById("importToggleAllBtn");
   const confirmBtn = document.getElementById("confirmSmartImportBtn");
   if (!triggerBtn || !fileInp) return;
 
   triggerBtn.addEventListener("click", () => {
-    fileInp.value = "";
-    fileInp.click();
+    if (srcModal) {
+      if (pasteBox) pasteBox.classList.add("hidden");
+      if (pasteInp) pasteInp.value = "";
+      srcModal.classList.remove("hidden");
+    } else {
+      fileInp.value = "";
+      fileInp.click();
+    }
   });
+
+  if (closeSrcBtn && srcModal) {
+    closeSrcBtn.addEventListener("click", () => srcModal.classList.add("hidden"));
+  }
+
+  if (pasteBtn) {
+    pasteBtn.addEventListener("click", async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const clip = await navigator.clipboard.readText();
+          if (clip && clip.trim()) {
+            const parsed = FinImport.parseExternalImportText(clip);
+            if (srcModal) srcModal.classList.add("hidden");
+            openSmartImportFromParsed(parsed);
+            return;
+          }
+        }
+      } catch (_) {}
+      if (pasteBox) pasteBox.classList.remove("hidden");
+      if (pasteInp) pasteInp.focus();
+    });
+  }
+
+  if (parsePasteBtn && pasteInp) {
+    parsePasteBtn.addEventListener("click", () => {
+      try {
+        const parsed = FinImport.parseExternalImportText(pasteInp.value);
+        if (srcModal) srcModal.classList.add("hidden");
+        openSmartImportFromParsed(parsed);
+      } catch (err) {
+        showToast(err.message || "Texto não reconhecido");
+      }
+    });
+  }
+
+  if (pdfBtn) {
+    pdfBtn.addEventListener("click", () => {
+      if (srcModal) srcModal.classList.add("hidden");
+      fileInp.accept = ".pdf,application/pdf";
+      fileInp.value = "";
+      fileInp.click();
+    });
+  }
+
+  if (imgBtn) {
+    imgBtn.addEventListener("click", () => {
+      if (srcModal) srcModal.classList.add("hidden");
+      fileInp.accept = "image/*";
+      fileInp.value = "";
+      fileInp.click();
+    });
+  }
 
   fileInp.addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
@@ -2096,24 +2196,7 @@ async function handleSmartImportFiles(files) {
       throw new Error("Seleciona uma imagem (print) ou um ficheiro PDF da CGD.");
     }
 
-    const defaultAcc =
-      state.selectedAccount && state.selectedAccount !== "SPLIT_MAE_PAI"
-        ? resolveAccountName(state.selectedAccount)
-        : resolveAccountName("Dinheiro Mãe");
-    const rec = FinImport.reconcileImport(parsed, state.transactions, {
-      defaultAccount: defaultAcc,
-      accounts: state.accounts,
-      categories: state.categories,
-      checkpoint: state.importCheckpoint || FinImport.DEFAULT_CHECKPOINT
-    });
-
-    smartImportSession = {
-      defaultAccount: defaultAcc,
-      applyCativo: true,
-      reconciliation: rec
-    };
-    renderSmartImportModal();
-    document.getElementById("importModal").classList.remove("hidden");
+    openSmartImportFromParsed(parsed);
   } catch (err) {
     showToast(err.message || "Erro ao ler o ficheiro");
   } finally {
@@ -2136,7 +2219,9 @@ function renderSmartImportModal() {
   const summary = FinImport.evaluateReconciliationSummary(rec, applyCativo);
 
   const badgeEl = document.getElementById("importSourceBadge");
-  if (badgeEl) badgeEl.textContent = rec.source === "pdf" ? "PDF CGD" : "Print";
+  if (badgeEl) {
+    badgeEl.textContent = rec.source === "pdf" ? "PDF CGD" : rec.source === "gemini" ? "Gemini" : "Print";
+  }
 
   const pillsBox = document.getElementById("importDefaultAccPills");
   pillsBox.innerHTML = "";

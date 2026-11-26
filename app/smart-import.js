@@ -91,17 +91,29 @@
     if (!list.length) return want || "Dinheiro Mãe";
     const exact = list.find((a) => a.name === want);
     if (exact) return exact.name;
+    const normWant = normalizeText(want);
+    const shortMap = {
+      geral: "Dinheiro Geral",
+      mae: "Dinheiro Mãe",
+      pai: "Dinheiro Pai",
+      bolsa: "Bolsa"
+    };
+    const mapped = shortMap[normWant] || want;
+    const exactMapped = list.find((a) => a.name === mapped || normalizeText(a.name) === normalizeText(mapped));
+    if (exactMapped) return exactMapped.name;
     const aliasMap = {
       "Comida Mãe": "Dinheiro Mãe",
       "Dinheiro Mãe": "Comida Mãe",
       "Comida Pai": "Dinheiro Pai",
       "Dinheiro Pai": "Comida Pai"
     };
-    const alt = aliasMap[want];
+    const alt = aliasMap[mapped] || aliasMap[want];
     if (alt) {
       const found = list.find((a) => a.name === alt);
       if (found) return found.name;
     }
+    const partial = normWant ? list.find((a) => normalizeText(a.name).includes(normWant)) : null;
+    if (partial) return partial.name;
     const fb = list.find((a) => a.name === fallbackName);
     return fb ? fb.name : list[0].name;
   }
@@ -694,10 +706,18 @@
 
       if (matchedTx) usedIds.add(matchedTx.id);
 
-      const beforeCheckpoint = !anchorFound && parsed.source === "image" && cpDate && row.date < cpDate;
+      const beforeCheckpoint = !anchorFound && (parsed.source === "image" || parsed.source === "gemini") && cpDate && row.date < cpDate;
       let status = "new";
       if (matchedTx) status = "existing";
       else if (beforeCheckpoint) status = "before_checkpoint";
+
+      const hasExplicitAcc = !!(row.accountHint && String(row.accountHint).trim());
+      const finalAccount = hasExplicitAcc
+        ? resolveAccount(row.accountHint, accounts, info.account)
+        : info.account;
+      const finalCategory = row.categoryHint
+        ? resolveCategory(row.categoryHint, info.type, categories)
+        : info.category;
 
       items.push({
         idx: i,
@@ -708,8 +728,9 @@
         rawDesc: row.rawDesc,
         description: info.description,
         type: info.type,
-        account: info.account,
-        category: info.category,
+        account: finalAccount,
+        customAccount: hasExplicitAcc,
+        category: finalCategory,
         payment_method: info.payment_method,
         amount: row.amount,
         balanceAfter: row.balanceAfter,
@@ -794,6 +815,216 @@
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Parser para Links e Texto/JSON colado da App normal do Gemini
+  // ---------------------------------------------------------------------------
+  function normalizeIsoDate(raw, fallbackIso) {
+    const s = String(raw || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const pt = ptDateToIso(s);
+    if (pt) return pt;
+    const shortM = s.match(/^(\d{2})[-/](\d{2})$/);
+    if (shortM) {
+      const yr = (fallbackIso || new Date().toISOString().slice(0, 10)).slice(0, 4);
+      return `${yr}-${shortM[2]}-${shortM[1]}`;
+    }
+    return fallbackIso || new Date().toISOString().slice(0, 10);
+  }
+
+  function makeExternalRow(date, rawDesc, signedOrAbsAmount, hintType, accountHint, categoryHint) {
+    const num = parsePtAmount(signedOrAbsAmount);
+    if (num === null || num === 0) return null;
+    const desc = String(rawDesc || "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    if (!desc) return null;
+    let type = hintType === "Receita" || hintType === "Despesa" ? hintType : null;
+    if (!type) type = num > 0 ? "Receita" : "Despesa";
+    const absAmt = round2(Math.abs(num));
+    return {
+      dateMov: date,
+      dateVal: date,
+      date,
+      rawDesc: desc,
+      signedAmount: type === "Receita" ? absAmt : -absAmt,
+      amount: absAmt,
+      type,
+      accountHint: String(accountHint || "").trim(),
+      categoryHint: String(categoryHint || "").trim(),
+      balanceAfter: null,
+      occurrence: 1,
+      rowSig: "",
+      deterministicId: ""
+    };
+  }
+
+  function parseExternalImportUrl(urlOrSearch, todayIso) {
+    const fallbackDate = todayIso || new Date().toISOString().slice(0, 10);
+    let queryStr = String(urlOrSearch || "").trim();
+    const qIdx = queryStr.indexOf("?");
+    if (qIdx >= 0) queryStr = queryStr.slice(qIdx + 1);
+    const hashIdx = queryStr.indexOf("#");
+    if (hashIdx >= 0) queryStr = queryStr.slice(0, hashIdx);
+
+    const params = new URLSearchParams(queryStr);
+    const impRaw = params.get("imp") || params.get("import") || "";
+    const balRaw = params.get("bal") || params.get("avail") || params.get("available_balance");
+    const accBalRaw = params.get("accbal") || params.get("contab") || params.get("accounting_balance");
+    const availableBalance = balRaw !== null && balRaw !== "" ? parsePtAmount(balRaw) : null;
+    const accountingBalance = accBalRaw !== null && accBalRaw !== "" ? parsePtAmount(accBalRaw) : null;
+
+    if (!impRaw && availableBalance === null && accountingBalance === null) return null;
+
+    const rows = [];
+    if (impRaw) {
+      const trimmed = impRaw.trim();
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        const fromJson = parseExternalImportText(trimmed, fallbackDate);
+        if (fromJson) {
+          if (fromJson.availableBalance === null && availableBalance !== null) fromJson.availableBalance = availableBalance;
+          if (fromJson.accountingBalance === null && accountingBalance !== null) fromJson.accountingBalance = accountingBalance;
+          return fromJson;
+        }
+      }
+      const entries = trimmed.split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);
+      for (const entry of entries) {
+        const sep = entry.includes("|") ? "|" : ",";
+        const parts = entry.split(sep).map((s) => s.trim());
+        if (parts.length < 3) continue;
+        const date = normalizeIsoDate(parts[0], fallbackDate);
+        let amtPart = parts[1];
+        let descPart = parts[2];
+        // Suporta tanto "data,valor,desc,conta" como "data,desc,valor,conta"
+        if (parsePtAmount(amtPart) === null && parsePtAmount(descPart) !== null) {
+          amtPart = parts[2];
+          descPart = parts[1];
+        }
+        const accHint = parts[3] || "";
+        const catHint = parts[4] || "";
+        const row = makeExternalRow(date, descPart, amtPart, null, accHint, catHint);
+        if (row) rows.push(row);
+      }
+    }
+
+    if (rows.length === 0 && availableBalance === null && accountingBalance === null) return null;
+    return {
+      source: "gemini",
+      emissionDate: fallbackDate,
+      accountingBalance,
+      availableBalance,
+      rows
+    };
+  }
+
+  function parseExternalImportText(rawText, todayIso) {
+    const fallbackDate = todayIso || new Date().toISOString().slice(0, 10);
+    const text = String(rawText || "").trim();
+    if (!text) throw new Error("Cola primeiro a resposta ou link do Gemini.");
+
+    // 1. Se colou um link direto da App (?imp=...)
+    const urlMatch = text.match(/https?:\/\/[^\s)>"']+\?(?:[^\s)>"']*(?:imp|import|bal)=[^\s)>"']+)/i);
+    if (urlMatch) {
+      const fromUrl = parseExternalImportUrl(urlMatch[0], fallbackDate);
+      if (fromUrl) return fromUrl;
+    }
+
+    // 2. Se colou JSON (com ou sem blocos ```json ... ``` ou texto à volta)
+    const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const jsonCandidate = fencedMatch ? fencedMatch[1].trim() : text;
+    const firstObj = jsonCandidate.indexOf("{");
+    const lastObj = jsonCandidate.lastIndexOf("}");
+    const firstArr = jsonCandidate.indexOf("[");
+    const lastArr = jsonCandidate.lastIndexOf("]");
+
+    let parsedJson = null;
+    if (firstObj >= 0 && lastObj > firstObj && (firstArr < 0 || firstObj < firstArr)) {
+      try { parsedJson = JSON.parse(jsonCandidate.slice(firstObj, lastObj + 1)); } catch (_) {}
+    } else if (firstArr >= 0 && lastArr > firstArr) {
+      try { parsedJson = JSON.parse(jsonCandidate.slice(firstArr, lastArr + 1)); } catch (_) {}
+    }
+
+    if (parsedJson) {
+      const list = Array.isArray(parsedJson) ? parsedJson : (parsedJson.movements || parsedJson.movimentos || parsedJson.transactions || []);
+      const rows = [];
+      for (const m of list) {
+        if (!m || typeof m !== "object") continue;
+        const date = normalizeIsoDate(m.date || m.data, fallbackDate);
+        const rawAmt = m.amount !== undefined ? m.amount : m.valor;
+        const rawType = m.type || m.tipo || null;
+        const signed = rawType === "Despesa" && Number(rawAmt) > 0 ? -Math.abs(Number(rawAmt)) : rawAmt;
+        const row = makeExternalRow(
+          date,
+          m.description || m.descricao || m.desc,
+          signed,
+          rawType,
+          m.account || m.conta || "",
+          m.category || m.categoria || ""
+        );
+        if (row) rows.push(row);
+      }
+      const availBal = !Array.isArray(parsedJson) && parsedJson.available_balance != null
+        ? parsePtAmount(parsedJson.available_balance)
+        : !Array.isArray(parsedJson) && parsedJson.saldo_disponivel != null
+          ? parsePtAmount(parsedJson.saldo_disponivel)
+          : null;
+      const accBal = !Array.isArray(parsedJson) && parsedJson.accounting_balance != null
+        ? parsePtAmount(parsedJson.accounting_balance)
+        : !Array.isArray(parsedJson) && parsedJson.saldo_contabilistico != null
+          ? parsePtAmount(parsedJson.saldo_contabilistico)
+          : null;
+
+      if (rows.length > 0 || availBal !== null || accBal !== null) {
+        return {
+          source: "gemini",
+          emissionDate: fallbackDate,
+          accountingBalance: accBal,
+          availableBalance: availBal,
+          rows
+        };
+      }
+    }
+
+    // 3. Se colou linhas de extrato CGD diretamente
+    const cgdTry = parseCgdPdfLines(text.split(/\r?\n/), text);
+    if (cgdTry.rows.length > 0) return cgdTry;
+
+    // 4. Linhas simples separadas por "|" ou ";" (ex: 2026-11-26 | -0,40 | Café | Pai)
+    const amtRe = /([+-]?\d{1,3}(?:\.\d{3})*,\d{2}|[+-]?\d+(?:[.,]\d{1,2})?)/;
+    let availableBalance = null;
+    let accountingBalance = null;
+    const availM = text.match(new RegExp("Saldo\\s+dispon[ií]vel\\s*[:=]?\\s*" + amtRe.source, "i"));
+    if (availM) availableBalance = parsePtAmount(availM[1]);
+    const accM = text.match(new RegExp("Saldo\\s+contabil[ií]stico\\s*[:=]?\\s*" + amtRe.source, "i"));
+    if (accM) accountingBalance = parsePtAmount(accM[1]);
+
+    const rows = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.replace(/^[-*•]\s*/, "").trim();
+      if (!line || !line.includes("|")) continue;
+      const parts = line.split("|").map((s) => s.trim());
+      if (parts.length < 3) continue;
+      const date = normalizeIsoDate(parts[0], fallbackDate);
+      let amtPart = parts[1];
+      let descPart = parts[2];
+      if (parsePtAmount(amtPart) === null && parsePtAmount(descPart) !== null) {
+        amtPart = parts[2];
+        descPart = parts[1];
+      }
+      const row = makeExternalRow(date, descPart, amtPart, null, parts[3] || "", parts[4] || "");
+      if (row) rows.push(row);
+    }
+
+    if (rows.length > 0 || availableBalance !== null || accountingBalance !== null) {
+      return {
+        source: "gemini",
+        emissionDate: fallbackDate,
+        accountingBalance,
+        availableBalance,
+        rows
+      };
+    }
+
+    throw new Error("Não encontrei movimentos neste texto. Copia a resposta completa do Gem do Gemini.");
+  }
+
   root.FinImport = {
     DEFAULT_CHECKPOINT,
     parsePtAmount,
@@ -803,6 +1034,8 @@
     parseCgdPdfLines,
     parseCgdPdfFile,
     parseScreenshotsWithGemini,
+    parseExternalImportUrl,
+    parseExternalImportText,
     reconcileImport,
     evaluateReconciliationSummary
   };
