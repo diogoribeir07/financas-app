@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v23';
+const CACHE_NAME = 'financas-pwa-v24';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,11 @@ const ASSETS = [
   './smart-import.js',
   './xlsx-export.js',
   './xlsx.mini.min.js',
-  './manifest.json'
+  './manifest.json',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/favicon-32.png'
 ];
 
 self.addEventListener('install', (event) => {
