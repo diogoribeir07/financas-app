@@ -1684,10 +1684,21 @@ body {
 }
 
 @media (max-width: 1023px) {
-  input:not([type="checkbox"]):not([type="radio"]):not(.amount-input),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="date"]):not([type="month"]):not(.amount-input),
   select,
   textarea {
     font-size: 16px !important;
+  }
+  .input-field {
+    padding: 7px 10px;
+  }
+  input[type="date"].input-field,
+  input[type="month"].input-field {
+    font-size: 13px !important;
+    padding: 7px 8px;
+  }
+  .form-row.two-cols {
+    grid-template-columns: minmax(0, 1.3fr) minmax(118px, 0.85fr);
   }
   .submit-btn,
   .action-btn-secondary,
